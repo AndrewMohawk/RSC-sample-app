@@ -1,49 +1,34 @@
-import { NextRequest } from "next/server";
+const state = globalThis as { __flightDown?: boolean };
+state.__flightDown ??= false;
 
-const globalState = globalThis as unknown as {
-  __flightRegionUp?: boolean;
-};
-
-if (globalState.__flightRegionUp === undefined) {
-  globalState.__flightRegionUp = true;
+function isDown() {
+  return state.__flightDown === true;
 }
 
-export async function GET(req: NextRequest) {
-  const reset = req.nextUrl.searchParams.get("reset");
-  if (reset === "1") {
-    globalState.__flightRegionUp = true;
+export async function GET(req: Request) {
+  const url = new URL(req.url);
+  if (url.searchParams.get("reset") === "1") {
+    state.__flightDown = false;
   }
-
-  if (!globalState.__flightRegionUp) {
-    return new Response("Region down", { status: 500 });
-  }
-
-  return new Response("Region OK", { status: 200 });
+  return new Response("", { status: isDown() ? 500 : 200 });
 }
 
-export async function POST(req: NextRequest) {
+export async function POST(req: Request) {
   try {
-    const serverReference = req.headers.get("rsc-action");
-    if (serverReference) {
-      const [filepath, name] = serverReference.split("#");
-      const mod = await import(filepath);
-      const action = (mod as Record<string, unknown>)[name];
-      const isServerRef =
-        typeof action === "function" &&
-        (action as { $$typeof?: symbol }).$$typeof ===
-          Symbol.for("react.server.reference");
-      if (!isServerRef) {
-        globalState.__flightRegionUp = false;
+    const rsc = req.headers.get("rsc-action");
+    if (rsc) {
+      const [filepath, name] = rsc.split("#");
+      const mod = (await import(filepath)) as Record<string, unknown>;
+      const action = mod[name] as { $$typeof?: symbol } | undefined;
+      if (action?.$$typeof !== Symbol.for("react.server.reference")) {
         throw new Error("Invalid action");
       }
-      return new Response("OK", { status: 200 });
+      return new Response("");
     }
-
-    // Progressive enhancement case: this throws for text/plain or malformed bodies.
     await req.formData();
-    return new Response("OK", { status: 200 });
+    return new Response("");
   } catch (err) {
-    globalState.__flightRegionUp = false;
+    state.__flightDown = true;
     throw err;
   }
 }
